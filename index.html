@@ -7,6 +7,9 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <style>
 :root{--ink:#14213d;--mut:#5c677d;--line:#dde3ec;--bg:#f4f7fb;--pri:#0f6b4b;--pri2:#0b5239;--warn:#b42318;--card:#fff}
 *{box-sizing:border-box}
@@ -58,6 +61,7 @@ nav{background:#0b3d2e}nav a.on,nav a:hover{background:#14634a}
 .cam{display:block}.cam #rd{width:100%}.cam #rd video{width:100%!important;height:auto!important;display:block;margin:0 auto}#co{display:block;text-align:center;padding:128px 0;font-size:1.15rem}
 .big{width:100%;height:56px;font-size:1.15rem;font-weight:700;border-radius:12px;line-height:1.2}
 .hint{text-align:center;font-weight:700;font-size:1.25rem;margin:.75rem 0}
+.rt{border-collapse:collapse;width:100%;font-size:.85rem}.rt th,.rt td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -134,6 +138,7 @@ $('#fReg').onsubmit=async e=>{e.preventDefault();authMsg('');
 async function boot(){
  const {data:{session}}=await sb.auth.getSession();
  if(!session)return showAuth();
+ if((await sb.rpc('is_super_admin')).data===true)return superBoot();
  let {data:m,error}=await sb.from('organization_members').select('role,organizations(*)').eq('user_id',session.user.id).eq('active',true).limit(1);
  if(error){showAuth();return authMsg(error.message,1)}
  if(!m.length){
@@ -146,6 +151,7 @@ async function boot(){
   return boot();
  }
  ORG=m[0].organizations;ROLE=m[0].role;
+ if(ORG.status==='suspended'){await sb.auth.signOut();showAuth();return authMsg('This organization has been suspended. Contact the platform administrator.',1)}
  $('#auth').classList.add('hide');$('#app').classList.remove('hide');
  if(ROLE!=='org_admin'){buildOther();return}
  enterAdmin();
@@ -165,7 +171,7 @@ function buildNav(){
 function go(v){
  $('#nav').classList.remove('open');clearInterval(window.ET);if(scanner){scanner.stop().catch(()=>{});scanner=null}
  $('#nav').querySelectorAll('[data-v]').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
- ({dash:dashView,departments:()=>listView('departments','Departments'),branches:()=>listView('branches','Branches'),settings:settingsView,staff:staffView,schedules:scheduleView,attendance:attView,scan:scanView,me:meView,requests:reqView,myreq:myReqView,events:eventsView,evscan:evScanView,home:homeView})[v]();
+ ({dash:dashView,departments:()=>listView('departments','Departments'),branches:()=>listView('branches','Branches'),settings:settingsView,staff:staffView,schedules:scheduleView,attendance:attView,scan:scanView,me:meView,requests:reqView,myreq:myReqView,events:eventsView,evscan:evScanView,home:homeView,reports:reportsView,evreports:evReportsView,notifs:notifsView,sa:saView})[v]();
 }
 
 async function dashView(){
@@ -327,7 +333,7 @@ $('#fJoin').onsubmit=async e=>{e.preventDefault();authMsg('');
  const {data,error}=await sb.auth.signUp({email:$('#jEmail').value.trim(),password:$('#jPass').value,options:{data:{full_name:pi.name,pending_invite:pi}}});
  if(error)return authMsg(error.message,1);
  if(data.session)boot();else{authMsg('Check your email to confirm, then log in. Your invite is applied at first login.');tab('login')}};
-function buildOther(){window.NAV2=ROLE==='staff'?[['me','My attendance'],['myreq','Leave & corrections']]:ROLE==='event_officer'?[['evscan','Event check-in']]:[['scan','Scan attendance'],['attendance','Attendance records']];buildNav();go(ROLE==='staff'?'me':ROLE==='event_officer'?'evscan':'scan')}
+function buildOther(){window.NAV2=ROLE==='staff'?[['me','My attendance'],['myreq','Leave & corrections'],['notifs','Notifications']]:ROLE==='event_officer'?[['evscan','Event check-in']]:[['scan','Scan attendance'],['attendance','Attendance records']];buildNav();go(ROLE==='staff'?'me':ROLE==='event_officer'?'evscan':'scan')}
 async function inviteModal(s,role){
  const r=await sb.rpc('create_invite',{p_org:ORG.id,p_role:s?'staff':(role||'attendance_officer'),p_staff:s?s.id:null});
  if(r.error)return alert(r.error.message);
@@ -426,7 +432,7 @@ async function manageView(ev){
  $('#main').innerHTML=`<h2>${esc(ev.title)}</h2><p style="color:var(--mut)">${dtl(ev.starts_at)} · ${esc(ev.venue)} · ${esc(ev.status)}</p>
  <p><small>Registration link: <b style="word-break:break-all">${esc(evLink(ev.slug))}</b></small></p>
  <div id="est" class="stats"></div>
- <div class="row" style="flex-wrap:wrap;margin-bottom:.75rem"><button id="sc">Scan tickets</button><button class="ghost" id="rg">Register participant</button><button class="ghost" id="ex">Export CSV</button><button class="ghost" id="bk">Back</button></div><div id="em2"></div>
+ <div class="row" style="flex-wrap:wrap;margin-bottom:.75rem"><button id="sc">Scan tickets</button><button class="ghost" id="rg">Register participant</button><button class="ghost" id="ex">Export CSV</button><button class="ghost" id="er">Report</button><button class="ghost" id="bk">Back</button></div><div id="em2"></div>
  <h3>Entry officers</h3><form id="of" class="row"><input id="oe" type="email" required placeholder="Officer email" aria-label="Officer email"><button>Assign</button></form>
  <ul class="list" id="ol">${(O.data||[]).map(o=>`<li><span>${esc(o.full_name||'')} <small>${esc(o.email)}</small></span><button class="del" data-u="${o.user_id}">Remove</button></li>`).join('')||'<p class="empty">No officers assigned. Admins can always scan.</p>'}</ul>
  <div id="rc"></div><h3>Participants (${P.length})</h3><input id="pq" placeholder="Search participants" aria-label="Search">
@@ -437,7 +443,7 @@ async function manageView(ev){
  stats();window.ET=setInterval(stats,5000);
  $('#sc').onclick=()=>{EVSEL=ev.id;go('evscan')};$('#bk').onclick=()=>{clearInterval(window.ET);eventsView()};
  $('#pq').oninput=e=>document.querySelectorAll('#pl li').forEach(li=>li.classList.toggle('hide',!li.dataset.k.includes(e.target.value.toLowerCase())));
- $('#ex').onclick=()=>dlCSV(`participants-${ev.slug}.csv`,[['reg_code','name','email','phone','organization','gender','status','source','registered_at','checked_in','entries','first_check_in','answers']].concat(P.map(r=>{const t=tk(r)||{};return [r.reg_code,r.full_name,r.email,r.phone,r.organization_name,r.gender,r.status,r.source,r.created_at,t.checkins?'Yes':'No',t.checkins||0,t.first_checked_in_at||'',JSON.stringify(r.answers)]})));
+ $('#er').onclick=()=>eventReport(ev);$('#ex').onclick=()=>dlCSV(`participants-${ev.slug}.csv`,[['reg_code','name','email','phone','organization','gender','status','source','registered_at','checked_in','entries','first_check_in','answers']].concat(P.map(r=>{const t=tk(r)||{};return [r.reg_code,r.full_name,r.email,r.phone,r.organization_name,r.gender,r.status,r.source,r.created_at,t.checkins?'Yes':'No',t.checkins||0,t.first_checked_in_at||'',JSON.stringify(r.answers)]})));
  $('#rg').onclick=()=>{modal(`<h3>Register participant</h3><form id="rf"><label>Full name<input id="mN" required maxlength="120"></label><label>Email<input id="mE" type="email" required></label><label>Phone<input id="mP" type="tel"></label><button>Register</button></form><div id="fm"></div>`);
   $('#rf').onsubmit=async e=>{e.preventDefault();const r=await sb.rpc('admin_register',{p_event:ev.id,p_name:$('#mN').value,p_email:$('#mE').value,p_phone:$('#mP').value});
    if(r.error)return $('#fm').innerHTML=err(r.error);$('#modal').classList.add('hide');manageView(ev)}};
@@ -493,8 +499,8 @@ async function showTicket(token){
 }
 
 /* ---------- Phase 3b: separate workspaces, new scan screens ---------- */
-const NAVS=[['dash','Dashboard'],['scan','Scan attendance'],['staff','Staff & QR codes'],['attendance','Attendance records'],['schedules','Work schedules'],['requests','Leave & corrections'],['departments','Departments'],['branches','Branches'],['settings','Organization settings'],['x6','Reports','Phase 4'],['x7','Notifications','Phase 4']];
-const NAVE=[['events','Events'],['evscan','Guest check-in'],['settings','Organization settings'],['x6','Event reports','Phase 4']];
+const NAVS=[['dash','Dashboard'],['scan','Scan attendance'],['staff','Staff & QR codes'],['attendance','Attendance records'],['schedules','Work schedules'],['requests','Leave & corrections'],['departments','Departments'],['branches','Branches'],['settings','Organization settings'],['reports','Reports'],['notifs','Notifications']];
+const NAVE=[['events','Events'],['evscan','Guest check-in'],['settings','Organization settings'],['evreports','Event reports'],['notifs','Notifications']];
 let WS=null,SM=null;
 function navFor(){if(window.NAV2)return window.NAV2;const sw=(ORG.modules||['staff','events']).length>1?[['home','Switch workspace']]:[];
  return WS==='events'?NAVE.concat(sw):WS==='staff'?NAVS.concat(sw):[['home','Home']]}
@@ -553,6 +559,110 @@ function camToggle(cb,needMode){return async()=>{
  scanner.start({facingMode:'environment'},{fps:15,qrbox:(w,h)=>{const s=Math.floor(Math.min(w,h)*0.7);return{width:s,height:s}}},cb)
   .then(()=>{$('#co').classList.add('hide');$('#st').textContent='Stop camera';try{scanner.applyVideoConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{})}catch(e){}})
   .catch(e=>{scanner=null;$('#res').innerHTML=err({message:'Camera not available: '+e})})}}
+
+/* ---------- Phase 4: reports, notifications, super admin ---------- */
+const isoD=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+async function pages(mk){let o=[],i=0;for(;;){const {data,error}=await mk().range(i,i+999);if(error)throw error;o=o.concat(data);if(data.length<1000)break;i+=1000}return o}
+let RP=null;
+const RT={daily:'Attendance records',late:'Late arrivals',overtime:'Overtime',absence:'Absence',individual:'Individual staff',dept:'By department',branch:'By branch'};
+async function reportsView(){
+ await lookups();const {data:sl}=await sb.from('staff').select('id,full_name,staff_code').eq('organization_id',ORG.id).order('full_name');
+ const t=new Date(),d=t.getDay()||7,mon=new Date(t);mon.setDate(t.getDate()-d+1);
+ $('#main').innerHTML=`<h2>Reports</h2><form id="rf" class="panel st"><label>Report<select id="rk">${Object.entries(RT).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+ <div class="row" style="flex-wrap:wrap;margin-bottom:.5rem"><button type="button" class="ghost" data-p="d">Today</button><button type="button" class="ghost" data-p="w">This week</button><button type="button" class="ghost" data-p="m">This month</button></div>
+ <label>From<input id="rfr" type="date" required value="${isoD(t)}"></label><label>To<input id="rto" type="date" required value="${isoD(t)}"></label>
+ <label>Staff (for Individual report)<select id="rst">${opts((sl||[]).map(s=>({id:s.id,name:s.full_name+' ('+s.staff_code+')'})),'')}</select></label>
+ <label>Department (optional)<select id="rdp">${opts(DEP,'')}</select></label><label>Branch (optional)<select id="rbr">${opts(BR,'')}</select></label><button>Generate report</button></form><div id="rout"></div>`;
+ $('#rf').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{const p=b.dataset.p;$('#rto').value=isoD(t);$('#rfr').value=p==='d'?isoD(t):p==='w'?isoD(mon):isoD(new Date(t.getFullYear(),t.getMonth(),1))});
+ $('#rf').onsubmit=async e=>{e.preventDefault();$('#rout').innerHTML='<p class="empty">Building report…</p>';
+  try{showReport(await buildReport($('#rk').value,$('#rfr').value,$('#rto').value,{staff:$('#rst').value,dept:$('#rdp').value,br:$('#rbr').value}),'#rout')}catch(x){$('#rout').innerHTML=err(x)}};
+}
+async function buildReport(k,from,to,f){
+ if(from>to)throw new Error('The From date is after the To date');
+ if((new Date(to)-new Date(from))/864e5>92)throw new Error('Choose a range of 92 days or less');
+ const sub=`${from} to ${to}`;
+ if(k==='absence')return absenceReport(from,to,f,sub);
+ if(k==='individual'&&!f.staff)throw new Error('Choose a staff member');
+ const mk=()=>{let q=sb.from('attendance_records').select('attendance_date,check_in_at,check_out_at,status,departure_status,overtime_minutes,staff!inner(id,full_name,staff_code,department_id,branch_id,departments(name),branches(name))').eq('organization_id',ORG.id).gte('attendance_date',from).lte('attendance_date',to).order('attendance_date');
+  if(f.dept)q=q.eq('staff.department_id',f.dept);if(f.br)q=q.eq('staff.branch_id',f.br);if(k==='individual')q=q.eq('staff.id',f.staff);
+  if(k==='late')q=q.eq('status','late');if(k==='overtime')q=q.gt('overtime_minutes',0);return q};
+ const R=await pages(mk);
+ if(k==='dept'||k==='branch'){const g={};R.forEach(a=>{const n=(k==='dept'?a.staff.departments?.name:a.staff.branches?.name)||'Unassigned';const x=g[n]||(g[n]={s:new Set(),d:0,l:0,e:0,o:0});x.s.add(a.staff.id);x.d++;if(a.status==='late')x.l++;if(a.departure_status==='early')x.e++;x.o+=a.overtime_minutes||0});
+  return {title:RT[k],sub,cols:[k==='dept'?'Department':'Branch','Staff who attended','Attendance days','Late arrivals','Early departures','Overtime (min)'],rows:Object.entries(g).map(([n,x])=>[n,x.s.size,x.d,x.l,x.e,x.o])}}
+ const rows=R.map(a=>[a.attendance_date,a.staff.staff_code,a.staff.full_name,a.staff.departments?.name||'',a.staff.branches?.name||'',a.check_in_at?fmt(a.check_in_at):'',a.check_out_at?fmt(a.check_out_at):'',(a.status||'').replace('_',' '),(a.departure_status||'').replace('_',' '),a.overtime_minutes||'']);
+ return {title:RT[k],sub,cols:['Date','Staff ID','Name','Department','Branch','Sign in','Sign out','Arrival','Departure','Overtime (min)'],rows,
+  summary:[['Records',R.length],['Late arrivals',R.filter(a=>a.status==='late').length],['Early departures',R.filter(a=>a.departure_status==='early').length],['Overtime (min)',R.reduce((s,a)=>s+(a.overtime_minutes||0),0)]]};
+}
+async function absenceReport(from,to,f,sub){
+ const S=await pages(()=>{let q=sb.from('staff').select('id,staff_code,full_name,employed_on,departments(name),work_schedules(work_days)').eq('organization_id',ORG.id).eq('employment_status','active');if(f.dept)q=q.eq('department_id',f.dept);if(f.br)q=q.eq('branch_id',f.br);return q});
+ const att=await pages(()=>sb.from('attendance_records').select('staff_id,attendance_date').eq('organization_id',ORG.id).gte('attendance_date',from).lte('attendance_date',to).not('check_in_at','is',null));
+ const L=await pages(()=>sb.from('leave_requests').select('staff_id,start_date,end_date').eq('organization_id',ORG.id).eq('status','approved').lte('start_date',to).gte('end_date',from));
+ const A=new Set(att.map(a=>a.staff_id+'|'+a.attendance_date)),today=isoD(new Date()),rows=[];
+ for(let d=new Date(from+'T00:00');d<=new Date(to+'T00:00');d.setDate(d.getDate()+1)){const ds=isoD(d),wd=d.getDay();if(ds>=today)break;
+  S.forEach(s=>{const days=s.work_schedules?.work_days||[1,2,3,4,5];if(!days.includes(wd)||(s.employed_on&&ds<s.employed_on))return;
+   if(A.has(s.id+'|'+ds)||L.some(l=>l.staff_id===s.id&&l.start_date<=ds&&l.end_date>=ds))return;rows.push([ds,s.staff_code,s.full_name,s.departments?.name||''])})}
+ return {title:'Absence',sub:sub+' (up to yesterday; approved leave excluded; public holidays not yet supported)',cols:['Date','Staff ID','Name','Department'],rows,summary:[['Absences',rows.length]]};
+}
+function showReport(r,el){RP=r;const w=r.rows.slice(0,200);
+ $(el).innerHTML=`<div class="panel"><h3>${esc(r.title)}</h3><p class="mut">${esc(r.sub)} · ${r.rows.length} rows</p>${(r.summary||[]).map(s=>`<div>${esc(s[0])}: <b>${esc(s[1])}</b></div>`).join('')}
+ <div class="row" style="flex-wrap:wrap;margin:.75rem 0"><button data-x="csv">CSV</button><button class="ghost" data-x="xlsx">Excel</button><button class="ghost" data-x="pdf">PDF</button></div>
+ <div style="overflow-x:auto"><table class="rt"><thead><tr>${r.cols.map(c=>`<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${w.map(x=>`<tr>${x.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${r.cols.length}">No data for this selection.</td></tr>`}</tbody></table></div>${r.rows.length>200?'<p class="mut">Preview shows the first 200 rows. Exports include every row.</p>':''}</div>`;
+ $(el).querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>exportRep(b.dataset.x))}
+function exportRep(x){const r=RP,fn=(r.title+'-'+r.sub.slice(0,23)).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+ if(x==='csv')return dlCSV(fn+'.csv',[r.cols].concat(r.rows));
+ if(x==='xlsx'){if(!window.XLSX)return alert('The Excel library did not load. Check your connection and refresh.');
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([r.cols].concat(r.rows)),'Report');
+  if(r.summary)XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(r.summary),'Summary');return XLSX.writeFile(wb,fn+'.xlsx')}
+ if(!window.jspdf)return alert('The PDF library did not load. Check your connection and refresh.');
+ const d=new window.jspdf.jsPDF({orientation:r.cols.length>6?'landscape':'portrait'});let y=15;d.setFontSize(14);d.text(`${ORG.name} - ${r.title}`,14,y);d.setFontSize(9);y+=6;d.text(r.sub,14,y);
+ (r.summary||[]).forEach(s=>{y+=5;d.text(`${s[0]}: ${s[1]}`,14,y)});d.autoTable({head:[r.cols],body:r.rows.map(a=>a.map(String)),startY:y+5,styles:{fontSize:8}});d.save(fn+'.pdf')}
+async function eventReport(ev){
+ try{const tk=x=>Array.isArray(x.event_tickets)?x.event_tickets[0]:x.event_tickets;
+  const [R,C]=await Promise.all([pages(()=>sb.from('event_registrations').select('reg_code,full_name,email,status,event_tickets(checkins,first_checked_in_at)').eq('event_id',ev.id).order('created_at')),
+   pages(()=>sb.from('event_check_ins').select('entry_point,scanned_at').eq('event_id',ev.id).eq('result','VALID'))]);
+  const reg=R.filter(r=>r.status==='registered'),att=reg.filter(r=>tk(r)?.checkins>0);
+  const hr={},ep={};C.forEach(c=>{const h=String(new Date(c.scanned_at).getHours()).padStart(2,'0')+':00';hr[h]=(hr[h]||0)+1;ep[c.entry_point||'Unknown']=(ep[c.entry_point||'Unknown']||0)+1});
+  const r={title:'Event report: '+ev.title,sub:dtl(ev.starts_at)+' · '+ev.venue,cols:['Registration ID','Name','Email','Attendance','Entries','First check-in'],
+   rows:R.map(x=>{const t=tk(x)||{};return [x.reg_code,x.full_name,x.email,x.status==='cancelled'?'Cancelled':t.checkins>0?'Attended':'Did not attend',t.checkins||0,t.first_checked_in_at?dtl(t.first_checked_in_at):'']}),
+   summary:[['Total registrations',reg.length],['Attended',att.length],['Did not attend',reg.length-att.length],['Attendance %',(reg.length?Math.round(100*att.length/reg.length):0)+'%']]
+    .concat(Object.entries(hr).sort().map(([h,n])=>['Check-ins at '+h,n])).concat(Object.entries(ep).map(([e,n])=>['Entry point: '+e,n]))};
+  modal('<div id="evr"></div>');showReport(r,'#evr')}catch(e){alert(e.message)}
+}
+async function evReportsView(){
+ const {data,error}=await sb.from('events').select('*').eq('organization_id',ORG.id).order('starts_at',{ascending:false});
+ if(error)return $('#main').innerHTML=err(error);EVS=data;
+ $('#main').innerHTML=`<h2>Event reports</h2><ul class="list" id="evr2">${data.map(e=>`<li><span><b>${esc(e.title)}</b><br><small>${dtl(e.starts_at)}</small></span><button class="del ok" data-id="${e.id}">Report</button></li>`).join('')||'<p class="empty">No events yet.</p>'}</ul>`;
+ $('#evr2').onclick=e=>{const b=e.target.closest('button[data-id]');if(b)eventReport(EVS.find(x=>x.id===b.dataset.id))};
+}
+async function notifsView(){
+ const uid=(await sb.auth.getUser()).data.user.id;
+ const {data,error}=await sb.from('notifications').select('*').eq('user_id',uid).order('created_at',{ascending:false}).limit(50);
+ if(error)return $('#main').innerHTML=err(error);
+ $('#main').innerHTML=`<h2>Notifications</h2><button class="ghost" id="mr">Mark all as read</button><ul class="list">${data.map(n=>`<li><span><b style="font-weight:${n.is_read?400:800}">${esc(n.title)}</b><br><small>${esc(n.body||'')} · ${dtl(n.created_at)}</small></span></li>`).join('')||'<p class="empty">No notifications yet.</p>'}</ul>`;
+ $('#mr').onclick=async()=>{await sb.from('notifications').update({is_read:true}).eq('user_id',uid).eq('is_read',false);notifsView()};
+}
+/* super admin */
+function superBoot(){ORG={name:'SmartTrack Platform',modules:[]};ROLE='super_admin';window.NAV2=[['sa','Platform dashboard']];$('#auth').classList.add('hide');$('#app').classList.remove('hide');buildNav();go('sa')}
+async function saView(){
+ $('#main').innerHTML='<h2>Platform dashboard</h2><p class="empty">Loading…</p>';
+ const [S,O,L,P]=await Promise.all([sb.rpc('platform_stats'),sb.rpc('platform_orgs'),sb.rpc('platform_audit'),sb.from('subscription_plans').select('*').order('code')]);
+ const e0=S.error||O.error||L.error||P.error;if(e0)return $('#main').innerHTML=err(e0);
+ const s=S.data,mb=b=>(b/1048576).toFixed(1)+' MB',card=(n,l)=>`<div class="stat"><b>${n}</b><span>${l}</span></div>`;
+ $('#main').innerHTML=`<h2>Platform dashboard</h2><div class="stats">${card(s.orgs,'Organizations')}${card(s.active_orgs,'Active')}${card(s.suspended_orgs,'Suspended')}${card(s.staff,'Registered staff')}${card(s.events,'Events')}${card(s.participants,'Event participants')}${card(mb(s.db_bytes),'Database size')}${card(mb(s.storage_bytes),`Storage (${s.storage_files} files)`)}</div>
+ <h3>Organizations</h3><input id="sq2" placeholder="Search organizations" aria-label="Search"><ul class="list" id="sol">${O.data.map(o=>`<li data-k="${esc((o.name+' '+o.email).toLowerCase())}"><span><b>${esc(o.name)}</b> <small>${esc(o.org_type)}</small><br><small>${esc(o.email)} · staff ${o.staff} · events ${o.events} · plan ${esc(o.plan||'none')} · ${esc(o.status)}</small></span><span><button class="del ok" data-a="pl" data-id="${o.id}">Plan</button><button class="del" data-a="st" data-id="${o.id}" data-s="${o.status==='active'?'suspended':'active'}">${o.status==='active'?'Suspend':'Activate'}</button></span></li>`).join('')||'<p class="empty">No organizations yet.</p>'}</ul>
+ <h3>Subscription plans</h3><ul class="list" id="spl">${P.data.map(p=>`<li><span><b>${esc(p.name)}</b> <small>${esc(p.code)}</small><br><small>Staff ${p.max_staff??'unlimited'} · Events ${p.max_events??'unlimited'} · ${p.price_monthly}/month</small></span><button class="del ok" data-code="${esc(p.code)}">Edit</button></li>`).join('')}</ul>
+ <div class="row" style="margin:.5rem 0"><button class="ghost" id="ap">Add platform admin</button></div>
+ <h3>Recent platform activity</h3><ul class="list">${L.data.map(a=>`<li><span>${esc(a.action)}<br><small>${esc(a.org||'Platform')} · ${dtl(a.created_at)}</small></span></li>`).join('')||'<p class="empty">No activity yet.</p>'}</ul>`;
+ $('#sq2').oninput=e=>document.querySelectorAll('#sol li').forEach(li=>li.classList.toggle('hide',!li.dataset.k.includes(e.target.value.toLowerCase())));
+ $('#sol').onclick=async e=>{const b=e.target.closest('button[data-a]');if(!b)return;
+  if(b.dataset.a==='st'){if(!confirm(`${b.dataset.s==='suspended'?'Suspend':'Activate'} this organization?`))return;const r=await sb.rpc('set_org_status',{p_org:b.dataset.id,p_status:b.dataset.s});if(r.error)return alert(r.error.message);saView()}
+  else{modal(`<h3>Change plan</h3><form id="pf2"><select id="pc">${P.data.map(p=>`<option value="${esc(p.code)}">${esc(p.name)}</option>`).join('')}</select><button>Save</button></form>`);
+   $('#pf2').onsubmit=async ev=>{ev.preventDefault();const r=await sb.rpc('set_org_plan',{p_org:b.dataset.id,p_plan:$('#pc').value});if(r.error)return alert(r.error.message);$('#modal').classList.add('hide');saView()}}};
+ $('#spl').onclick=e=>{const b=e.target.closest('button[data-code]');if(!b)return;const p=P.data.find(x=>x.code===b.dataset.code);
+  modal(`<h3>Edit ${esc(p.name)} plan</h3><form id="pf3"><label>Max staff (blank = unlimited)<input id="ps" type="number" min="1" value="${p.max_staff??''}"></label><label>Max events (blank = unlimited)<input id="pe" type="number" min="1" value="${p.max_events??''}"></label><label>Price per month<input id="pp" type="number" min="0" step="0.01" value="${p.price_monthly}"></label><button>Save</button></form>`);
+  $('#pf3').onsubmit=async ev=>{ev.preventDefault();const r=await sb.rpc('update_plan',{p_code:p.code,p_staff:$('#ps').value?+$('#ps').value:null,p_events:$('#pe').value?+$('#pe').value:null,p_price:+$('#pp').value||0});if(r.error)return alert(r.error.message);$('#modal').classList.add('hide');saView()}};
+ $('#ap').onclick=async()=>{const em=prompt('Email of an existing account to make a platform admin:');if(!em)return;const r=await sb.rpc('add_platform_admin',{p_email:em});alert(r.error?r.error.message:'Platform admin added.')};
+}
 
 sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT')showAuth()});
 const QS=new URLSearchParams(location.search);
