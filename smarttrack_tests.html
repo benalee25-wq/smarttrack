@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartTrack simultaneous scan test</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:0 auto;padding:1rem;color:#12263a}input,button{font:inherit;width:100%;padding:.8rem;margin:.3rem 0;border-radius:12px;border:1px solid #ccd}button{background:#0f6b4b;color:#fff;border:0;font-weight:700}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde;padding:.4rem;text-align:left}.PASS{color:#0a6e3e;font-weight:700}.FAIL{color:#b42318;font-weight:700}</style></head>
+<body><h1>Simultaneous scan test</h1>
+<p>Log in as an organization admin. The test makes a temporary staff member and a temporary event with one guest, fires 15 scans at the same instant for each, then deletes the test data. Each QR must succeed exactly once.</p>
+<form id="f"><input id="e" type="email" placeholder="Admin email" required autocomplete="email"><input id="p" type="password" placeholder="Password" required autocomplete="current-password"><button>Log in and run the test</button></form>
+<div id="out"></div>
+<script>
+const sb=supabase.createClient('https://abnfuzrfmsrzmfnnqdfw.supabase.co','sb_publishable_h8pmqoi-VMOWDJwoZPaVIA_KOAlXSlG');
+const rows=[],show=()=>document.getElementById('out').innerHTML='<table><tr><th>Test</th><th>Expected</th><th>Got</th><th></th></tr>'+rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="${r[3]}">${r[3]}</td></tr>`).join('')+'</table>';
+const rec=(t,e,a)=>{rows.push([t,e,a,e===a?'PASS':'FAIL']);show()};
+const tally=a=>{const c={};a.forEach(x=>{const k=x.error?'ERROR':x.data.result;c[k]=(c[k]||0)+1});return c};
+document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();rows.length=0;
+ try{const l=await sb.auth.signInWithPassword({email:e.value,password:p.value});if(l.error)throw l.error;
+  const uid=l.data.user.id;const m=await sb.from('organization_members').select('organization_id').eq('user_id',uid).eq('role','org_admin').limit(1);
+  if(!m.data?.length)throw new Error('This login is not an organization admin');const org=m.data[0].organization_id;
+  // staff scans
+  const st=await sb.from('staff').insert({organization_id:org,staff_code:'ZZCONC-'+Math.random().toString(36).slice(2,7),full_name:'Concurrency Test'}).select('id').single();if(st.error)throw st.error;
+  const tk=await sb.from('staff_qr_tokens').select('token').eq('staff_id',st.data.id).eq('active',true).single();
+  const R1=await Promise.all(Array.from({length:15},()=>sb.rpc('scan_staff',{p_token:tk.data.token})));const c1=tally(R1);
+  rec('Staff: sign-ins recorded from 15 simultaneous scans','1',String(c1.CHECKED_IN||0));rec('Staff: duplicates rejected','14',String(c1.ALREADY_CHECKED_IN||0));rec('Staff: errors','0',String(c1.ERROR||0));
+  await sb.from('staff').delete().eq('id',st.data.id);
+  // event scans
+  const ev2=await sb.from('events').insert({organization_id:org,slug:'zzconc-'+Math.random().toString(36).slice(2,8),title:'ZZ Concurrency Test',venue:'Test',starts_at:new Date(Date.now()-36e5).toISOString(),ends_at:new Date(Date.now()+108e5).toISOString()}).select('id').single();
+  if(ev2.error){rec('Create temporary event: '+ev2.error.message,'ok','failed')}
+  else{const rg=await sb.rpc('admin_register',{p_event:ev2.data.id,p_name:'Test Guest',p_email:'zz-conc@example.com',p_phone:''});if(rg.error)throw rg.error;
+   const R2=await Promise.all(Array.from({length:15},()=>sb.rpc('scan_ticket',{p_event:ev2.data.id,p_token:rg.data.token,p_entry:'CONCURRENCY-TEST'})));const c2=tally(R2);
+   rec('Event: check-ins recorded from 15 simultaneous scans','1',String(c2.VALID||0));rec('Event: duplicates rejected','14',String(c2.ALREADY_CHECKED_IN||0));rec('Event: errors','0',String(c2.ERROR||0));
+   await sb.from('events').delete().eq('id',ev2.data.id)}
+  await sb.auth.signOut();
+ }catch(x){rec('Test stopped: '+x.message,'ok','failed')}};
+</script></body></html>
